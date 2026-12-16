@@ -312,9 +312,10 @@ func newDefaultHTTPClient(client *http.Client, apiURL string) *defaultHTTPClient
 
 // WithRefresh wires an OAuth refresh token + a credentials-writeback callback into this client.
 // Once configured, the client transparently exchanges the refresh token at /api/oauth/token for a
-// fresh access token whenever the service rejects the current one with 401, retrying the original
-// request before falling through to LoginRequiredError. Passing an empty refresh token is a no-op
-// so callers can guard on workspace.Account.RefreshToken without a separate branch.
+// fresh access token whenever the service rejects the current one with a 401 other than a locked
+// account, retrying the original request before falling through to LoginRequiredError. Passing an
+// empty refresh token is a no-op so callers can guard on workspace.Account.RefreshToken without a
+// separate branch.
 func (pc *Client) WithRefresh(
 	refreshToken string,
 	writeback func(accessToken string, accessTokenExpiresAt time.Time, refreshToken string) error,

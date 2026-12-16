@@ -48,6 +48,7 @@ import (
 	"github.com/pulumi/pulumi/sdk/v3/go/common/util/httputil"
 	"github.com/pulumi/pulumi/sdk/v3/go/common/util/logging"
 	"github.com/pulumi/pulumi/sdk/v3/go/common/version"
+	"github.com/pulumi/pulumi/sdk/v3/go/common/workspace"
 )
 
 const (
@@ -592,6 +593,11 @@ func pulumiAPICall(ctx context.Context,
 			loginErr := backenderr.LoginRequiredError{}
 			if errResp, ok := errors.AsType[*apitype.ErrorResponse](err); ok {
 				for _, e := range errResp.Errors {
+					if e.ErrorType == errorTypeAccountLocked {
+						return "", nil, backenderr.AccountLockedError{Message: errResp.Message}
+					}
+				}
+				for _, e := range errResp.Errors {
 					if (e.ErrorType == "saml_reauth_required" || e.ErrorType == "saml_login_required") && e.Attribute != nil {
 						if u := CloudConsoleURL(cloudAPI, "signin", "sso", *e.Attribute, "reauth"); u != "" {
 							loginErr.ReauthURL = u
@@ -607,6 +613,34 @@ func pulumiAPICall(ctx context.Context,
 	}
 
 	return url, resp, nil
+}
+
+// errorTypeAccountLocked is the ErrorType Pulumi Cloud sends with a 401 for a user whose account is locked.
+const errorTypeAccountLocked apitype.ErrorType = "account_locked"
+
+// forgetLockedAccount removes the stored credentials for cloudURL, as `pulumi logout` does, if they hold
+// accessToken, the token Pulumi Cloud just rejected because its user's account is locked.
+func forgetLockedAccount(cloudURL, accessToken string) {
+	if accessToken == "" {
+		return
+	}
+	holds := func(account workspace.Account, err error) bool {
+		return err == nil && account.AccessToken == accessToken
+	}
+	var err error
+	switch {
+	case holds(workspace.GetAccount(cloudURL)):
+		err = workspace.DeleteAccount(cloudURL)
+	case workspace.AgentCredentialsFallbackEnabled() && holds(workspace.GetAgentAccount(cloudURL)):
+		err = workspace.DeleteAgentAccount(cloudURL)
+	default:
+		return
+	}
+	if err != nil {
+		logging.V(3).Infof("removing credentials for locked account at %s: %v", cloudURL, err)
+		return
+	}
+	logging.V(7).Infof("removed credentials for locked account at %s", cloudURL)
 }
 
 func decodeError(respBody []byte, statusCode int, opts httpCallOptions, reqID string) error {
@@ -709,10 +743,14 @@ func (c *defaultRESTClient) Call(ctx context.Context, diag diag.Sink, cloudAPI, 
 	if err != nil && errors.Is(err, backenderr.LoginRequiredError{}) {
 		if r, ok := tok.(refreshable); ok {
 			if refreshErr := r.Refresh(ctx, sentAccessToken); refreshErr == nil {
+				sentAccessToken, _ = tok.Get(ctx)
 				url, resp, err = pulumiAPICall(
 					ctx, requestSpan, diag, c.client, cloudAPI, method, path+querystring, reqBody, tok, opts)
 			}
 		}
+	}
+	if _, ok := errors.AsType[backenderr.AccountLockedError](err); ok && tok.Kind() == accessTokenKindAPIToken {
+		forgetLockedAccount(cloudAPI, sentAccessToken)
 	}
 	if err != nil {
 		otelSpan.RecordError(err)
