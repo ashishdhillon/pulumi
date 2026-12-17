@@ -1948,6 +1948,20 @@ func TestExchangeOidcToken_AccountLocked(t *testing.T) {
 	assert.Equal(t, "Your account is locked. Please contact support.", err.Error())
 }
 
+func TestAccountLockedOAuthError(t *testing.T) {
+	t.Parallel()
+
+	err := accountLockedOAuthError(PulumiCloudURL, []byte(lockedOAuthErrorBody))
+	var lockedErr backenderr.AccountLockedError
+	require.ErrorAs(t, err, &lockedErr)
+	assert.Equal(t, "Your account is locked. Please contact support.\n"+
+		"Contact Pulumi support: https://www.pulumi.com/support/", err.Error())
+
+	err = accountLockedOAuthError("https://pulumi.example.com", []byte(lockedOAuthErrorBody))
+	require.ErrorAs(t, err, &lockedErr)
+	assert.Equal(t, "Your account is locked. Please contact support.", err.Error())
+}
+
 func TestRefreshAccessToken(t *testing.T) {
 	t.Parallel()
 

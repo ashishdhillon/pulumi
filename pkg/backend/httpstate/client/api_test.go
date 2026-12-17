@@ -367,6 +367,24 @@ func TestCall_AccountLocked(t *testing.T) {
 		assert.True(t, backenderr.IsAuthError(err))
 	})
 
+	for _, cloudURL := range []string{PulumiCloudURL, PulumiCloudURL + "/"} {
+		t.Run("links to Pulumi support for Pulumi Cloud at "+cloudURL, func(t *testing.T) {
+			ptesting.IsolateCredentials(t)
+
+			var calls atomic.Int32
+			_, _, err := pulumiAPICall(
+				t.Context(), opentracing.NoopTracer{}.StartSpan("test"), sink,
+				lockedTransport(t, &calls), cloudURL, "GET", "/api/user", nil,
+				apiAccessToken("locked-token"), httpCallOptions{},
+			)
+
+			var lockedErr backenderr.AccountLockedError
+			require.ErrorAs(t, err, &lockedErr)
+			assert.Equal(t, "Your account is locked. Please contact support.\n"+
+				"Contact Pulumi support: https://www.pulumi.com/support/", err.Error())
+		})
+	}
+
 	t.Run("removes the stored credentials that hold the rejected token", func(t *testing.T) {
 		storeAccounts(t, "locked-token")
 

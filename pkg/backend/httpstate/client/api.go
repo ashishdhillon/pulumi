@@ -594,7 +594,7 @@ func pulumiAPICall(ctx context.Context,
 			if errResp, ok := errors.AsType[*apitype.ErrorResponse](err); ok {
 				for _, e := range errResp.Errors {
 					if e.ErrorType == errorTypeAccountLocked {
-						return "", nil, backenderr.AccountLockedError{Message: errResp.Message}
+						return "", nil, newAccountLockedError(cloudAPI, errResp.Message)
 					}
 				}
 				for _, e := range errResp.Errors {
@@ -617,6 +617,19 @@ func pulumiAPICall(ctx context.Context,
 
 // errorTypeAccountLocked is the ErrorType Pulumi Cloud sends with a 401 for a user whose account is locked.
 const errorTypeAccountLocked apitype.ErrorType = "account_locked"
+
+// pulumiSupportURL is where a Pulumi Cloud user contacts support.
+const pulumiSupportURL = "https://www.pulumi.com/support/"
+
+// newAccountLockedError returns the error for a locked account at cloudURL. It links to Pulumi support only for
+// Pulumi Cloud: who supports a self-hosted installation is up to whoever runs it.
+func newAccountLockedError(cloudURL, message string) backenderr.AccountLockedError {
+	err := backenderr.AccountLockedError{Message: message}
+	if strings.TrimSuffix(cloudURL, "/") == PulumiCloudURL {
+		err.SupportURL = pulumiSupportURL
+	}
+	return err
+}
 
 // forgetLockedAccount removes the stored credentials for cloudURL, as `pulumi logout` does, if they hold
 // accessToken, the token Pulumi Cloud just rejected because its user's account is locked.

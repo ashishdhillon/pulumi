@@ -44,7 +44,6 @@ import (
 	"go.opentelemetry.io/otel"
 
 	"github.com/pulumi/pulumi/pkg/v3/auth/credentialhelper"
-	"github.com/pulumi/pulumi/pkg/v3/backend/backenderr"
 	"github.com/pulumi/pulumi/pkg/v3/engine"
 	"github.com/pulumi/pulumi/pkg/v3/registry"
 	"github.com/pulumi/pulumi/pkg/v3/resource/plugin"
@@ -666,7 +665,7 @@ func (pc *Client) ExchangeOidcToken(
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		if err := accountLockedOAuthError(body); err != nil {
+		if err := accountLockedOAuthError(pc.apiURL, body); err != nil {
 			return nil, err
 		}
 		return nil, fmt.Errorf("%s", string(body))
@@ -679,9 +678,9 @@ func (pc *Client) ExchangeOidcToken(
 	return &unmarshalledResp, nil
 }
 
-// accountLockedOAuthError returns a backenderr.AccountLockedError if body is an OAuth token endpoint
-// error that Pulumi Cloud marked with the error_type extension for a locked account, and nil otherwise.
-func accountLockedOAuthError(body []byte) error {
+// accountLockedOAuthError returns a backenderr.AccountLockedError if body is an error from cloudURL's OAuth token
+// endpoint that Pulumi Cloud marked with the error_type extension for a locked account, and nil otherwise.
+func accountLockedOAuthError(cloudURL string, body []byte) error {
 	var oauthErr struct {
 		ErrorDescription string            `json:"error_description"`
 		ErrorType        apitype.ErrorType `json:"error_type"`
@@ -689,7 +688,7 @@ func accountLockedOAuthError(body []byte) error {
 	if json.Unmarshal(body, &oauthErr) != nil || oauthErr.ErrorType != errorTypeAccountLocked {
 		return nil
 	}
-	return backenderr.AccountLockedError{Message: oauthErr.ErrorDescription}
+	return newAccountLockedError(cloudURL, oauthErr.ErrorDescription)
 }
 
 // RefreshAccessToken exchanges a Pulumi-issued refresh token for a fresh access token via
@@ -727,7 +726,7 @@ func (pc *Client) RefreshAccessToken(
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		if err := accountLockedOAuthError(body); err != nil {
+		if err := accountLockedOAuthError(pc.apiURL, body); err != nil {
 			return nil, err
 		}
 		// Forward the server's RFC 6749 §5.2 error payload as the error message so callers can

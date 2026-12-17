@@ -233,13 +233,19 @@ func (err LoginRequiredError) Error() string {
 type AccountLockedError struct {
 	// Message is the message from Pulumi Cloud.
 	Message string
+	// SupportURL, if set, is the page where the user can contact support about the lock.
+	SupportURL string
 }
 
 func (err AccountLockedError) Error() string {
-	if err.Message != "" {
-		return err.Message
+	msg := err.Message
+	if msg == "" {
+		msg = "your account is locked; please contact support"
 	}
-	return "your account is locked; please contact support"
+	if err.SupportURL != "" {
+		msg += "\nContact Pulumi support: " + err.SupportURL
+	}
+	return msg
 }
 
 // CancelledError represents a user-initiated cancellation of an operation
