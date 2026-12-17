@@ -22,7 +22,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -261,6 +263,53 @@ func TestCurrentWithLockedAccount(t *testing.T) {
 	account, err := workspace.GetAccount(server.URL)
 	require.NoError(t, err)
 	assert.False(t, account.HasCredential(), "the locked account's credentials are removed")
+}
+
+//nolint:paralleltest // IsolateCredentials changes process-wide environment variables.
+func TestCurrentWithAccountRevalidation(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+		_ = json.NewEncoder(w).Encode(apitype.ErrorResponse{
+			Code:    401,
+			Message: "Your account is locked. Please contact support.",
+			Errors:  []apitype.RequestError{{Resource: "user", ErrorType: "account_locked"}},
+		})
+	}))
+	defer server.Close()
+
+	storeRecentlyValidated := func(t *testing.T) {
+		ptesting.IsolateCredentials(t)
+		calls.Store(0)
+		require.NoError(t, workspace.StoreAccount(server.URL, workspace.Account{
+			AccessToken: "locked-token", Username: "locked-user", LastValidatedAt: time.Now(),
+		}, true))
+	}
+
+	t.Run("without it, a recent validation is trusted", func(t *testing.T) {
+		storeRecentlyValidated(t)
+
+		account, err := NewLoginManager().Current(t.Context(), server.URL, false, true)
+		require.NoError(t, err)
+		require.NotNil(t, account)
+		assert.Equal(t, "locked-user", account.Username)
+		assert.Equal(t, int32(0), calls.Load())
+	})
+
+	t.Run("with it, a recent validation is rechecked", func(t *testing.T) {
+		storeRecentlyValidated(t)
+
+		_, err := NewLoginManager().Current(ContextWithAccountRevalidation(t.Context()), server.URL, false, true)
+
+		var lockedErr backenderr.AccountLockedError
+		require.ErrorAs(t, err, &lockedErr)
+		assert.Equal(t, int32(1), calls.Load())
+
+		account, err := workspace.GetAccount(server.URL)
+		require.NoError(t, err)
+		assert.False(t, account.HasCredential(), "the locked account's credentials are removed")
+	})
 }
 
 // Regression test: an undecryptable credentials file must surface its
