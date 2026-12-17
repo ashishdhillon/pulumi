@@ -480,6 +480,45 @@ func TestCall_AccountLocked(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "stored-token", account.AccessToken)
 	})
+
+	t.Run("keeps stored credentials on a 401 without the account_locked marker", func(t *testing.T) {
+		storeAccounts(t, "locked-token")
+
+		body, err := json.Marshal(apitype.ErrorResponse{Code: 401, Message: "Unauthorized"})
+		require.NoError(t, err)
+		rest := &defaultRESTClient{client: &defaultHTTPClient{
+			client: &http.Client{Transport: &errorTransport{
+				roundTripFunc: func(req *http.Request) (*http.Response, error) {
+					return &http.Response{
+						StatusCode: 401, Status: "401 Unauthorized",
+						Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(body)),
+					}, nil
+				},
+			}},
+		}}
+		err = rest.Call(t.Context(), sink, lockedURL, "GET", "/api/user", nil, nil, nil,
+			apiAccessToken("locked-token"), httpCallOptions{})
+
+		require.ErrorIs(t, err, backenderr.LoginRequiredError{})
+		account, err := workspace.GetAccount(lockedURL)
+		require.NoError(t, err)
+		assert.Equal(t, "locked-token", account.AccessToken)
+	})
+
+	t.Run("keeps stored credentials when an update token is rejected as locked", func(t *testing.T) {
+		storeAccounts(t, "locked-token")
+
+		var calls atomic.Int32
+		rest := &defaultRESTClient{client: lockedTransport(t, &calls)}
+		err := rest.Call(t.Context(), sink, lockedURL, "POST", "/api/stacks/o/p/s/update/u/events", nil, nil, nil,
+			updateAccessToken(updateTokenStaticSource("locked-token")), httpCallOptions{})
+
+		var lockedErr backenderr.AccountLockedError
+		require.ErrorAs(t, err, &lockedErr)
+		account, err := workspace.GetAccount(lockedURL)
+		require.NoError(t, err)
+		assert.Equal(t, "locked-token", account.AccessToken)
+	})
 }
 
 func TestCall_RefreshOn401(t *testing.T) {
